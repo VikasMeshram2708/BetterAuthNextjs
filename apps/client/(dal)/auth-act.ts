@@ -1,52 +1,94 @@
 "use server";
 
-import prisma from "@/utils/prisma-instance";
-import bcrypt from "bcryptjs";
+import { auth } from "@/auth"; // server API
+import { headers } from "next/headers";
 
-type SignUpSchema = {
+// Schema types
+export interface SignUpSchema {
   name: string;
   email: string;
   password: string;
-};
-export async function SignUp(data: SignUpSchema) {
-  try {
-    const { name, email, password } = data;
+}
 
-    if (!name || !email || !password) {
-      return {
-        success: false,
-        message: "All fields are required",
-      };
-    }
-    const dbUser = await prisma.user.findUnique({
-      where: {
-        email: email as string,
+export interface AuthResponse {
+  success: boolean;
+  message: string;
+}
+
+type SignInSchema = {
+  email: string;
+  password: string;
+};
+
+export async function SignUpServer(data: SignUpSchema): Promise<AuthResponse> {
+  try {
+    const response = await auth.api.signUpEmail({
+      body: {
+        name: data.name,
+        email: data.email,
+        password: data.password,
       },
     });
-    if (dbUser) {
+
+    // Type guard for error
+    if ("error" in response && response.error) {
       return {
         success: false,
-        message: "User already exists",
+        message:
+          typeof response.error === "object" &&
+          response.error !== null &&
+          "message" in response.error
+            ? (response.error as { message?: string }).message ||
+              "Failed to create account"
+            : "Failed to create account",
       };
     }
-    // hash the password
-    const hashedPass = await bcrypt.hash(password as string, 10);
-    await prisma.user.create({
-      data: {
-        name,
+
+    return { success: true, message: "Account created successfully" };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Unexpected error";
+    return { success: false, message: msg };
+  }
+}
+
+export async function SignInServer(data: SignInSchema): Promise<AuthResponse> {
+  try {
+    const { email, password } = data;
+
+    if (!email?.trim() || !password) {
+      return {
+        success: false,
+        message: "Email and password are required",
+      };
+    }
+
+    // Better Auth sign in
+    const response = await auth.api.signInEmail({
+      body: {
         email,
-        password: hashedPass,
+        password,
+        callbackURL: "/dashboard",
       },
+      headers: await headers(),
     });
+
+    if (!response || !response.token) {
+      return {
+        success: false,
+        message: "Invalid email or password",
+      };
+    }
+
     return {
       success: true,
-      message: "User created successfully",
+      message: "Signed in successfully",
     };
   } catch (error) {
-    console.error("error", error);
+    console.error("SignIn error:", error);
+
     return {
       success: false,
-      message: "Internal server error",
+      message: "Invalid email or password",
     };
   }
 }
